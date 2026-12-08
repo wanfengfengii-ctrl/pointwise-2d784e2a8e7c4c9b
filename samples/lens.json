@@ -1,0 +1,11 @@
+{
+  "slides": [
+    {"slide_id": "pond-lens", "version": "wide", "bounds": {"min_x": 0, "max_x": 2, "min_y": 0, "max_y": 1}, "observable": [[0,0],[0,1],[1,0],[1,1],[2,0],[2,1]]},
+    {"slide_id": "pond-lens", "version": "detail", "bounds": {"min_x": 0, "max_x": 2, "min_y": 0, "max_y": 1}, "observable": [[0,0],[1,0],[1,1],[2,0],[2,1]]}
+  ],
+  "lesson": {"session": "lens-example", "slide_id": "pond-lens", "version": "wide", "origin": [0,0], "route": []},
+  "moves": [
+    {"session": "lens-example", "request_id": "X", "axis": "x", "target": 2},
+    {"session": "lens-example", "request_id": "Y", "axis": "y", "target": 1}
+  ]
+}
