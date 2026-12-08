@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import sqlite3
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,8 +16,15 @@ from desk.requests import init_movement_requests
 from lesson.freeze import freeze_lesson
 from lesson.releases import init_lesson_releases
 from slide.catalog import register_slide
-from slide.grid import BusinessError
+from slide.grid import BusinessError, HttpReply
 from slide.versions import init_slide_versions
+from viewer.lens import (
+    DEFAULT_POLICY,
+    apply_lens_change,
+    confirm_lens_change,
+    get_lens_change,
+    init_lens_changes,
+)
 from viewer.load import load_lesson
 from viewer.motion import StartDecision, init_active_tracks, try_start
 from viewer.observations import init_observations
@@ -44,6 +52,7 @@ def initialize_database(path: str | Path) -> None:
         init_movement_receipts(db)
         init_observations(db)
         init_observation_records(db)
+        init_lens_changes(db)
 
 
 class DatabaseStartLink:
@@ -65,15 +74,19 @@ def _load_response(db: sqlite3.Connection, manifest: object) -> dict:
 
 
 ROUTES = {
-    ('POST', '/slides'): (register_slide, ('slide_id', 'version', 'bounds', 'observable')),
-    ('POST', '/lessons'): (freeze_lesson, ('session', 'slide_id', 'version', 'origin', 'route')),
-    ('POST', '/load'): (_load_response, ('manifest',)),
-    ('POST', '/moves'): (move, ('session', 'request_id', 'axis', 'target')),
-    ('GET', '/moves'): (move_status, ('session', 'request_id')),
-    ('POST', '/step'): (step, ('session', 'axis')),
-    ('GET', '/view'): (view, ('session',)),
-    ('POST', '/close'): (close_run, ('session', 'receipt_id')),
-    ('GET', '/records'): (read_record, ('receipt_id',)),
+    ('POST', '/slides'): (register_slide, ('slide_id', 'version', 'bounds', 'observable'), {}),
+    ('POST', '/lessons'): (freeze_lesson, ('session', 'slide_id', 'version', 'origin', 'route'), {}),
+    ('POST', '/load'): (_load_response, ('manifest',), {}),
+    ('POST', '/moves'): (move, ('session', 'request_id', 'axis', 'target'), {'link': True}),
+    ('GET', '/moves'): (move_status, ('session', 'request_id'), {'link': True}),
+    ('POST', '/step'): (step, ('session', 'axis'), {}),
+    ('GET', '/view'): (view, ('session',), {}),
+    ('POST', '/close'): (close_run, ('session', 'receipt_id'), {}),
+    ('GET', '/records'): (read_record, ('receipt_id',), {}),
+    ('POST', '/lens-change'): (apply_lens_change, ('session', 'request_id', 'version'),
+                               {'policy': True}),
+    ('GET', '/lens-change'): (get_lens_change, ('session', 'request_id'), {}),
+    ('POST', '/lens-confirm'): (confirm_lens_change, ('session', 'request_id'), {}),
 }
 
 _ERROR_STATUS = {
@@ -87,10 +100,16 @@ _ERROR_STATUS = {
     'move_conflict': 409,
     'start_mismatch': 409,
     'record_conflict': 409,
+    'lens_conflict': 409,
 }
 
 
-def make_handler(path: str | Path, start_link: StartLink | None = None) -> type[BaseHTTPRequestHandler]:
+def make_handler(path: str | Path, start_link: StartLink | None = None,
+                 lens_policy: str | None = None) -> type[BaseHTTPRequestHandler]:
+    if lens_policy is None:
+        lens_policy = os.environ.get('MICROSCOPE_LENS_POLICY', DEFAULT_POLICY)
+    if lens_policy not in ('auto', 'confirm'):
+        raise ValueError('lens_policy must be auto or confirm')
     link = DatabaseStartLink(path) if start_link is None else start_link
 
     class Handler(BaseHTTPRequestHandler):
@@ -110,13 +129,19 @@ def make_handler(path: str | Path, start_link: StartLink | None = None) -> type[
                 route = ROUTES.get((method, url.path))
                 if route is None:
                     raise BusinessError('not_found', 'No such HTTP endpoint')
-                operation, fields = route
+                operation, fields, options = route
                 payload = self._arguments(method, url.query)
                 if set(payload) != set(fields):
                     raise ValueError('Expected exactly these fields: ' + ', '.join(fields))
-                arguments = (link,) if operation in (move, move_status) else ()
+                arguments = (link,) if options.get('link') else ()
+                if options.get('policy'):
+                    payload['policy'] = lens_policy
                 with closing(_connect(path)) as db:
                     result = operation(db, *arguments, **payload)
+                if isinstance(result, HttpReply):
+                    self._json(result.status, result.payload)
+                else:
+                    self._json(200, result)
             except ValueError as error:
                 self._json(400, {'error': 'invalid_request', 'message': str(error)})
             except BusinessError as error:
@@ -125,8 +150,6 @@ def make_handler(path: str | Path, start_link: StartLink | None = None) -> type[
                 })
             except sqlite3.Error:
                 self._json(503, {'error': 'database_unavailable', 'message': 'Database operation failed'})
-            else:
-                self._json(200, result)
 
         def _arguments(self, method: str, query: str) -> dict:
             if method == 'GET':

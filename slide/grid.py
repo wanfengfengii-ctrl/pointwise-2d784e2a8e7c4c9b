@@ -10,6 +10,14 @@ class BusinessError(Exception):
         self.details = details
 
 
+@dataclass(frozen=True, slots=True)
+class HttpReply:
+    """An operation result that carries an explicit HTTP status (e.g. 202)."""
+
+    status: int
+    payload: dict
+
+
 def identifier(value: object, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f'{field} must be a nonempty string')

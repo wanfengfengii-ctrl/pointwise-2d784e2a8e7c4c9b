@@ -1,4 +1,5 @@
 import argparse
+import os
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -10,9 +11,12 @@ def main():
     parser.add_argument("--host", choices=("127.0.0.1",), default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--db", type=Path, default=Path("microscope.sqlite3"))
+    parser.add_argument("--lens-policy", choices=("auto", "confirm"),
+                        default=os.environ.get("MICROSCOPE_LENS_POLICY", "auto"),
+                        help="Published in-flight lens-change policy (default: auto)")
     args = parser.parse_args()
     initialize_database(args.db)
-    handler = make_handler(args.db)
+    handler = make_handler(args.db, lens_policy=args.lens_policy)
 
     class ReadyHandler(handler):
         def do_GET(self):

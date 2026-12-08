@@ -77,6 +77,13 @@ def try_start(db: sqlite3.Connection, session: str, request_id: str,
         loaded = require_session(db, session)
         if loaded.stopped:
             return StartDecision('stopped')
+        # A lens application only binds the already-started batch; new move
+        # starts wait until every track of that batch has finished. Original
+        # batch request ids returned above remain claimable.
+        from viewer.lens import lens_batch_unfinished, read_lens_order
+        lens_order = read_lens_order(db, session)
+        if lens_order is not None and lens_batch_unfinished(db, lens_order):
+            return StartDecision('waiting')
         slide = read_loaded_slide(db, loaded)
         if not slide.bounds.contains_target(axis, target):
             raise ValueError('target falls outside the bounds for its axis')

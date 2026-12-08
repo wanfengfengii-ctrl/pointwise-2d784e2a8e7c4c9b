@@ -85,10 +85,11 @@ class ControlledLink(DatabaseStartLink):
 
 
 class Lab:
-    def __init__(self):
+    def __init__(self, lens_policy='auto'):
         self.temp = tempfile.TemporaryDirectory(prefix='microscope-')
         self.path = Path(self.temp.name) / 'lesson.sqlite3'
         self.server = None
+        self.lens_policy = lens_policy
 
     def __enter__(self):
         try:
@@ -107,7 +108,9 @@ class Lab:
     def start(self):
         initialize_database(self.path)
         self.link = ControlledLink(self.path)
-        self.server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(self.path, self.link))
+        self.server = ThreadingHTTPServer(
+            ('127.0.0.1', 0),
+            make_handler(self.path, self.link, lens_policy=self.lens_policy))
         self.url = f'http://127.0.0.1:{self.server.server_port}'
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': 0.02},
                                        daemon=True)
@@ -175,6 +178,16 @@ class Lab:
 
     def close(self, receipt_id, session='weekend', expect=200):
         return self.post('/close', expect=expect, session=session, receipt_id=receipt_id)
+
+    def lens_change(self, request_id='L', version='detail', session='lens-example', expect=200):
+        return self.post('/lens-change', expect=expect, session=session,
+                         request_id=request_id, version=version)
+
+    def lens_status(self, request_id='L', session='lens-example', expect=200):
+        return self.get('/lens-change', expect=expect, session=session, request_id=request_id)
+
+    def lens_confirm(self, request_id='L', session='lens-example', expect=200):
+        return self.post('/lens-confirm', expect=expect, session=session, request_id=request_id)
 
     @contextmanager
     def hold_move(self, request_id, axis, target, *, phase, session='weekend', expect=200):
